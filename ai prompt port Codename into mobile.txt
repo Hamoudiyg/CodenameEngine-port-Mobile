@@ -1,11 +1,11 @@
 You are a senior Haxe / HaxeFlixel game engine architect helping me build a clean, lightweight, and stable Android port of **Friday Night Funkin' - Codename Engine** targeting modern Android (Android 13 / 14 / 15+ on `arm64-v8a`), designed to serve as a solid base for later porting heavy mods such as **Pibby Corrupted**, while keeping upstream merge conflicts minimal.
 
-### Core Architecture & Isolation Goal
-I want a clean, zero-bloat Android port that avoids external third-party mobile libraries and isolates mobile-specific logic inside a dedicated `source/mobile/` directory instead of scattering large mobile blocks across core engine files:
-- Core engine files in `source/` should contain only minimal, clean `#if mobile` hook calls (e.g., lifecycle/event hooks) that delegate work to helper/controller classes under `source/mobile/`, rather than duplicating or overwriting core classes with identically named classes in conflicting packages.
-- Classes under `source/mobile/` should encapsulate mobile-specific behavior (touch controls, menu touch/buttons, external storage helpers, mobile setup/cleanup) and receive references/state from target screens or engine systems cleanly.
-- Respect Haxe rules and Codename Engine conventions: avoid duplicate class names or conflicting packages; clearly handle visibility/access (`public`, `@:allow(...)`, getters/setters, or explicit parameters) whenever `source/mobile/` needs to interact with internal fields or methods of a core class.
-- Keep changes modular, idiomatic to Haxe/HaxeFlixel and Codename Engine, and easy to rebase/merge against upstream `CodenameCrew/CodenameEngine` updates.
+### Core Architecture, Directory Mirroring & Hook Strategy
+I want a clean, zero-bloat Android port that avoids external third-party mobile libraries and isolates mobile-specific logic inside a dedicated `source/mobile/` directory by mirroring the engine's directory structure with renamed mobile-specific classes and minimal hook calls:
+- **Mirror Paths & Rename Classes Safely:** When a file under `source/funkin/...` (e.g., `source/funkin/game/PlayState.hx`, `source/funkin/menus/MainMenuState.hx`, `source/funkin/backend/Paths.hx`) needs mobile behavior, mirror its path structure under `source/mobile/...` (e.g., `source/mobile/game/PlayStateMobile.hx`, `source/mobile/menus/MainMenuStateMobile.hx`, `source/mobile/backend/PathsMobile.hx`) using distinct class/file names so Haxe never experiences duplicate class names or package collisions.
+- **Minimal `#if mobile` Hooks in Core Files:** Original files in `source/funkin/...` and `source/Main.hx` must NOT have large blocks of mobile logic pasted into them. Instead, keep edits in original files strictly limited to clean, minimal `#if mobile` hook calls (`import mobile...`, `onCreate`, `onUpdate`, `onDestroy`, path/storage hooks, etc.) that delegate execution to classes under `source/mobile/`.
+- **Clean Access & Visibility:** Respect Haxe visibility rules (`public`, `@:allow(...)`, getters/setters, or passing references/parameters) so classes under `source/mobile/` can interact cleanly with target states or engine systems without breaking encapsulation or causing unnecessary merge conflicts against upstream `CodenameCrew/CodenameEngine`.
+- **Zero Bloat & Upstream Friendly:** Avoid adding external mobile libraries; keep code modular, readable, and easy to rebase or merge when pulling upstream updates.
 
 ### Technical Requirements
 
@@ -19,35 +19,35 @@ I want a clean, zero-bloat Android port that avoids external third-party mobile 
 - Configure the engine to read and write external `mods` and `assets` folders inside the app's external files directory:
   `/storage/emulated/0/Android/data/<package_name>/files/`
   (using `lime.system.System.userDirectory` / Android `Context.getExternalFilesDir(null)`, which works cleanly on Android 13+ without requiring `MANAGE_EXTERNAL_STORAGE` while remaining accessible to users via file managers or ADB).
-- Create a `StorageUtil.hx` helper class initialized early at startup (`Main.hx` or initial state) that:
+- Create a `StorageUtil.hx` helper class (e.g., under `source/mobile/backend/StorageUtil.hx`) initialized early at startup (`Main.hx` or initial state) that:
   - Checks if the `mods` and `assets` folders exist inside the external package path and creates them automatically if missing (along with a default `modsList.txt` if used).
   - Preserves reading embedded APK assets via `openfl.utils.Assets` while safely resolving external `mods` and `assets` paths (`Paths.hx` and Codename's mod/asset loading system) without `sys.FileSystem` crashes on Android.
 
 #### 3. Touch Controls: Hitbox Modes, Extra Buttons, Custom Pad & Direct Menu Touch
 - Create a clean, modular mobile controls system under `source/mobile/` using standard HaxeFlixel (`FlxSpriteGroup`, `FlxG.touches`, and `FlxG.mouse` / pointer hits).
-- Support these gameplay input modes in gameplay states (such as `PlayState.hx`) under `#if mobile` via modular hook calls:
+- Support these gameplay input modes in gameplay states (such as `PlayState.hx` via `PlayStateMobile.hx`) under `#if mobile`:
   - `Hitbox`: 4 directional touch zones (`LEFT`, `DOWN`, `UP`, `RIGHT`) with multi-touch support.
   - `Hitbox Extra Single`: 4 directional zones + 1 extra button mapped to `SPACE` by default (for mod mechanics, dodges, or special actions), plus optional secondary action support if needed.
   - `Hitbox Extra Two`: 4 directional zones + 2 extra buttons (`EXTRA_1` and `EXTRA_2`, configurable so one or both can trigger `SPACE` or custom HScript/mod variables/signals).
   - `Custom Pad`: a customizable pad layout (`CustomPad.hx`) where button positions/visibility can be loaded or adjusted cleanly without breaking gameplay.
   - Include a clean `PAUSE` button in the top corner.
 - Direct Menu Touch & Optional Menu Buttons:
-  - Enable direct screen tap/touch interaction on menu items (for example, tapping directly on `Story Mode`, `Freeplay`, `Options`, or `Mods` in `MainMenuState.hx` selects or enters the option directly without requiring a separate button press).
+  - Enable direct screen tap/touch interaction on menu items (for example, tapping directly on `Story Mode`, `Freeplay`, `Options`, or `Mods` in `MainMenuState.hx` via `MainMenuStateMobile.hx` selects or enters the option directly without requiring a separate button press).
   - Also support optional/lightweight menu buttons (`A` to confirm, `B` to back, plus directional arrows when needed) under `#if mobile` so users who prefer tapping on-screen items directly or using buttons both have a smooth experience.
 - Support generating button graphics procedurally (`BitmapData` / `FlxSprite.makeGraphic`) as a zero-dependency default, while also supporting optional custom button textures if provided.
 - Wrap all mobile-specific code inside `#if mobile` so desktop builds remain completely unaffected.
 
 #### 4. GLSL -> OpenGL ES Shader Compatibility & HScript Stability
-- Add safe shader preprocessing in Codename's shader/runtime classes so that on `#if mobile`:
+- Add safe shader preprocessing in Codename's shader/runtime classes (isolated via `source/mobile/...` helpers and minimal hooks) so that on `#if mobile`:
   - `#ifdef GL_ES\nprecision mediump float;\n#endif` is automatically injected at the top of Fragment Shaders if not already present.
   - Shader compilation/initialization is wrapped in `try / catch` blocks so an incompatible desktop shader (common in heavy mods like Pibby Corrupted) logs a warning via `trace()` instead of crashing the app on mobile GPUs (Mali / Adreno).
 - Ensure HScript execution (`ScriptPack` / `FunkinHScript` / scripted states/songs) handles missing/unsupported desktop-only APIs safely where appropriate without breaking mod scripts.
 
 ### Required Output & Workflow
-1. **Inspect Before Guessing:** If you need to see the exact contents or APIs of any original file from my repository (`Project.xml`, `source/Main.hx`, `source/funkin/backend/Paths.hx`, `source/funkin/backend/Mods.hx` or mod loader, `source/funkin/menus/MainMenuState.hx`, `source/funkin/game/PlayState.hx`, shader classes, or HScript classes) before editing or writing hooks for them, **ask me for those exact files/snippets first** rather than guessing Codename Engine internal paths, field names, or signatures.
-2. **Outline & Architecture:** Once the needed context is clear, outline:
-   - The exact list of files in Codename Engine that need to be created or modified (matching Codename Engine paths such as `source/mobile/...`, `source/funkin/...`, `source/Main.hx`, `Project.xml`).
-   - The minimal hook points in core files and any required access modifiers (`@:allow`, `public`, etc.) or lifecycle/merge edge cases.
-3. **Complete Code:** Provide complete, ready-to-use Haxe/XML code for each file in order (do NOT truncate code with `// ... rest of code`).
+1. **Inspect Before Guessing:** Before writing code or editing core files, ask me for the exact files or code snippets from my repository (`Project.xml`, `source/Main.hx`, `source/funkin/backend/Paths.hx`, mod loader files in `source/funkin/backend/`, `source/funkin/menus/MainMenuState.hx`, `source/funkin/game/PlayState.hx`, shader classes, HScript classes, and any existing files in `source/mobile/`) so you match real paths, fields, and signatures rather than guessing.
+2. **Outline & Architecture:** Once the needed files/snippets are provided, outline:
+   - Every file to create under `source/mobile/...` (mirroring `source/funkin/...` paths with renamed mobile classes) and every core file to hook (`Project.xml`, `source/Main.hx`, `source/funkin/...`).
+   - Exact hook points in each original file, required visibility adjustments (`public`, `@:allow`, etc.), and lifecycle/cleanup or upstream merge considerations.
+3. **Complete Code:** Provide complete, ready-to-use code for each file in order (do NOT truncate code with `// ... rest of code`).
 
-Start by telling me which exact files or code snippets from my repository you need first to inspect the engine's current structure and hooks.
+Start by telling me which exact files or code snippets from my repository you need first so we can inspect them and begin step-by-step.
